@@ -53,6 +53,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 
 	case tea.KeyPressMsg:
+		if m.err != nil {
+			m.err = nil
+		}
+
 		switch msg.String() {
 		case "ctrl+c":
 			return m, tea.Quit
@@ -127,6 +131,11 @@ func (m *Model) View() tea.View {
 		header := components.Header(m.width, location...)
 		footer := components.Footer()
 
+		var banner string
+		if m.err != nil {
+			banner = lipgloss.NewStyle().Foreground(assets.ColorOrange).Bold(true).Render(m.err.Error())
+		}
+
 		// m.height (total)
 		// - 2 for the outer Padding(1) on top and bottom
 		// - Height of Header
@@ -134,16 +143,35 @@ func (m *Model) View() tea.View {
 		// - 2 for the two "" strings we are adding to the layout!
 		spaceBetweenUs := m.height - 4 - lipgloss.Height(header) - lipgloss.Height(footer)
 
-		m.content = m.content.SetSize(m.width, spaceBetweenUs)
+		var content string
+		if m.err != nil {
+			// - 2 more for the "" strings surrounding the banner
+			spaceBetweenUs -= 2 + lipgloss.Height(banner)
 
-		content := lipgloss.JoinVertical(
-			lipgloss.Left,
-			header,
-			"",
-			m.content.View(),
-			"",
-			footer,
-		)
+			m.content = m.content.SetSize(m.width, spaceBetweenUs)
+
+			content = lipgloss.JoinVertical(
+				lipgloss.Left,
+				header,
+				"",
+				banner,
+				"",
+				m.content.View(),
+				"",
+				footer,
+			)
+		} else {
+			m.content = m.content.SetSize(m.width, spaceBetweenUs)
+
+			content = lipgloss.JoinVertical(
+				lipgloss.Left,
+				header,
+				"",
+				m.content.View(),
+				"",
+				footer,
+			)
+		}
 
 		return lipgloss.NewStyle().Padding(1).Render(content)
 	})
