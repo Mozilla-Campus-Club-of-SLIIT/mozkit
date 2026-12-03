@@ -105,3 +105,36 @@ func LoadScript(path string) Script {
 
 	return script
 }
+
+func parseScript(raw []byte, location string) (Script, error) {
+	var script Script
+	if _, err := toml.Decode(string(raw), &script); err != nil {
+		return Script{}, fmt.Errorf(
+			"Yikes! Mozkit crashed while reading '%s'.\nMoxy, it's 'LeviOsa', not 'LevioSA'! Check your TOML syntax again.\nError: %w",
+			location, err,
+		)
+	}
+
+	if script.Title == "" || script.Description == "" || len(script.Actions) == 0 {
+		return Script{}, fmt.Errorf(
+			"Oh no! Mozkit found a broken script in '%s'!\n"+
+				"There is a big difference between rare and raw... Moxy, IT IS RAW!!\n"+
+				"Missing title, description, or actions.\nFound -> title: '%s', description: '%s', actions: %d\n",
+			location, script.Title, script.Description, len(script.Actions),
+		)
+	}
+
+	return script, nil
+}
+
+func LoadScriptFromDisk(path string) (Script, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Script{}, fmt.Errorf(
+			"Uh oh! Mozkit couldn't read '%s'!\nMoxy, did you forget to include it again?!\nError: %w",
+			path, err,
+		)
+	}
+
+	return parseScript(raw, path)
+}
