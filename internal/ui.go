@@ -16,6 +16,7 @@ type Model struct {
 	height  int
 	content components.Page
 	stack   []engine.Item
+	err     error
 }
 
 func NewModel() *Model {
@@ -35,6 +36,16 @@ func (m *Model) Init() tea.Cmd {
 	return nil
 }
 
+func (m *Model) goHome() components.ListPage {
+	homeItems := engine.ScriptList()
+	listItems := make([]list.Item, len(homeItems))
+	for i, it := range homeItems {
+		listItems[i] = it
+	}
+	menu := components.NewList(listItems, 0, 0)
+	return components.ListPage{Model: menu}
+}
+
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -45,11 +56,39 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c":
 			return m, tea.Quit
-		case "enter":
+		case "+":
 			if page, ok := m.content.(components.ListPage); ok {
-				if item, ok := page.Model.SelectedItem().(engine.Item); ok {
+				if page.Model.FilterState() == list.Filtering {
+					break
+				}
+				finder, err := components.NewFinder(m.width, m.height)
+				if err != nil {
+					m.err = err
+					break
+				}
+				m.content = finder
+				return m, nil
+			}
+
+		case "enter":
+			var item engine.Item
+			var ok bool
+
+			switch page := m.content.(type) {
+			case components.ListPage:
+				item, ok = page.Model.SelectedItem().(engine.Item)
+			case components.FinderPage:
+				item, ok = page.Model.SelectedItem().(engine.Item)
+			}
+
+			if ok {
+				script, err := components.NewScript(item.Target, item.FromDisk, m.width, m.height)
+				if err != nil {
+					m.err = err
+					m.content = m.goHome()
+				} else {
 					m.stack = append(m.stack, item)
-					m.content = components.NewScript(item.Target, m.width, m.height)
+					m.content = script
 				}
 			}
 
@@ -59,18 +98,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 				return m, nil
+			} else if page, ok := m.content.(components.FinderPage); ok {
+				if page.Model.FilterState() == list.Filtering {
+					break
+				}
+				m.content = m.goHome()
 			} else if _, ok := m.content.(components.ScriptPage); ok {
 				if len(m.stack) > 0 {
 					m.stack = m.stack[:len(m.stack)-1]
 				}
-
-				homeItems := engine.ScriptList()
-				listItems := make([]list.Item, len(homeItems))
-				for i, it := range homeItems {
-					listItems[i] = it
-				}
-				menu := components.NewList(listItems, 0, 0)
-				m.content = components.ListPage{Model: menu}
+				m.content = m.goHome()
 			}
 		}
 

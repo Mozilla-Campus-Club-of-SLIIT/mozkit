@@ -14,6 +14,7 @@ type Item struct {
 	TitleStr string `toml:"title"`
 	DescStr  string `toml:"description"`
 	Target   string `toml:"target"`
+	FromDisk bool   `toml:"-"`
 }
 
 func (i Item) Title() string       { return i.TitleStr }
