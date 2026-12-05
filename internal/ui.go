@@ -16,6 +16,7 @@ type Model struct {
 	height  int
 	content components.Page
 	stack   []engine.Item
+	err     error
 }
 
 func NewModel() *Model {
@@ -35,6 +36,16 @@ func (m *Model) Init() tea.Cmd {
 	return tea.RequestBackgroundColor
 }
 
+func (m *Model) goHome() components.ListPage {
+	homeItems := engine.ScriptList()
+	listItems := make([]list.Item, len(homeItems))
+	for i, it := range homeItems {
+		listItems[i] = it
+	}
+	menu := components.NewList(listItems, 0, 0)
+	return components.ListPage{Model: menu}
+}
+
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
@@ -46,14 +57,46 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 
 	case tea.KeyPressMsg:
+		if m.err != nil {
+			m.err = nil
+		}
+
 		switch msg.String() {
 		case "ctrl+c":
 			return m, tea.Quit
-		case "enter":
+		case "+":
 			if page, ok := m.content.(components.ListPage); ok {
-				if item, ok := page.Model.SelectedItem().(engine.Item); ok {
+				if page.Model.FilterState() == list.Filtering {
+					break
+				}
+				finder, err := components.NewFinder(m.width, m.height)
+				if err != nil {
+					m.err = err
+					break
+				}
+				m.content = finder
+				return m, nil
+			}
+
+		case "enter":
+			var item engine.Item
+			var ok bool
+
+			switch page := m.content.(type) {
+			case components.ListPage:
+				item, ok = page.Model.SelectedItem().(engine.Item)
+			case components.FinderPage:
+				item, ok = page.Model.SelectedItem().(engine.Item)
+			}
+
+			if ok {
+				script, err := components.NewScript(item.Target, item.FromDisk, m.width, m.height)
+				if err != nil {
+					m.err = err
+					m.content = m.goHome()
+				} else {
 					m.stack = append(m.stack, item)
-					m.content = components.NewScript(item.Target, m.width, m.height)
+					m.content = script
 				}
 			}
 
@@ -63,18 +106,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 				return m, nil
+			} else if page, ok := m.content.(components.FinderPage); ok {
+				if page.Model.FilterState() == list.Filtering {
+					break
+				}
+				m.content = m.goHome()
 			} else if _, ok := m.content.(components.ScriptPage); ok {
 				if len(m.stack) > 0 {
 					m.stack = m.stack[:len(m.stack)-1]
 				}
-
-				homeItems := engine.ScriptList()
-				listItems := make([]list.Item, len(homeItems))
-				for i, it := range homeItems {
-					listItems[i] = it
-				}
-				menu := components.NewList(listItems, 0, 0)
-				m.content = components.ListPage{Model: menu}
+				m.content = m.goHome()
 			}
 		}
 
@@ -94,6 +135,11 @@ func (m *Model) View() tea.View {
 		header := components.Header(m.width, location...)
 		footer := components.Footer()
 
+		var banner string
+		if m.err != nil {
+			banner = lipgloss.NewStyle().Foreground(assets.ColorOrange).Bold(true).Render(m.err.Error())
+		}
+
 		// m.height (total)
 		// - 2 for the outer Padding(1) on top and bottom
 		// - Height of Header
@@ -101,16 +147,35 @@ func (m *Model) View() tea.View {
 		// - 2 for the two "" strings we are adding to the layout!
 		spaceBetweenUs := m.height - 4 - lipgloss.Height(header) - lipgloss.Height(footer)
 
-		m.content = m.content.SetSize(m.width, spaceBetweenUs)
+		var content string
+		if m.err != nil {
+			// - 2 more for the "" strings surrounding the banner
+			spaceBetweenUs -= 2 + lipgloss.Height(banner)
 
-		content := lipgloss.JoinVertical(
-			lipgloss.Left,
-			header,
-			"",
-			m.content.View(),
-			"",
-			footer,
-		)
+			m.content = m.content.SetSize(m.width, spaceBetweenUs)
+
+			content = lipgloss.JoinVertical(
+				lipgloss.Left,
+				header,
+				"",
+				banner,
+				"",
+				m.content.View(),
+				"",
+				footer,
+			)
+		} else {
+			m.content = m.content.SetSize(m.width, spaceBetweenUs)
+
+			content = lipgloss.JoinVertical(
+				lipgloss.Left,
+				header,
+				"",
+				m.content.View(),
+				"",
+				footer,
+			)
+		}
 
 		return lipgloss.NewStyle().
 			Padding(1).

@@ -152,9 +152,17 @@ func (p ScriptPage) View() string {
 	return p.Model.View()
 }
 
-func NewScript(filePath string, width, height int) ScriptPage {
-
-	script := engine.LoadScript(filePath)
+func NewScript(target string, fromDisk bool, width, height int) (ScriptPage, error) {
+	var script engine.Script
+	if fromDisk {
+		s, err := engine.LoadScriptFromDisk(target)
+		if err != nil {
+			return ScriptPage{}, err
+		}
+		script = s
+	} else {
+		script = engine.LoadScript(target)
+	}
 
 	vp := viewport.New(viewport.WithWidth(width), viewport.WithHeight(height))
 
@@ -163,5 +171,5 @@ func NewScript(filePath string, width, height int) ScriptPage {
 		Script:     script,
 		EnterCount: -1,
 		Confirmed:  false,
-	}
+	}, nil
 }
