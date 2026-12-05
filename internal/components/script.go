@@ -159,8 +159,8 @@ func NewScript(filePath string, width, height int) ScriptPage {
 	vp := viewport.New(viewport.WithWidth(width), viewport.WithHeight(height))
 
 	return ScriptPage{
-		Model:  vp,
-		Script: script,
+		Model:      vp,
+		Script:     script,
 		EnterCount: -1,
 		Confirmed:  false,
 	}
