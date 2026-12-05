@@ -26,11 +26,6 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install mise
-        uses: jdx/mise-action@v2
-        with:
-          install: false
-
       - name: Check SemVer increase
         id: version
         shell: bash
@@ -95,20 +90,29 @@ jobs:
           go get golang.org/x/mod@latest
           go run /tmp/compare-semver.go "$current" "$base"
 
-      - name: Install mise tools
-        id: mise_tools
-        if: success()
-        run: mise install
-
       - name: Check formatting
         id: fmt
         if: success()
-        run: mise run fmt-check
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l $(git ls-files '*.go'))"
+          if [ -n "$unformatted" ]; then
+            echo "These files need formatting:"
+            echo "$unformatted"
+            exit 1
+          fi
 
-      - name: Run lint
+      - name: Run go vet
+        id: vet
+        if: success()
+        run: go vet ./...
+
+      - name: Run golangci-lint
         id: lint
         if: success()
-        run: mise run lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.14.0
 
       - name: Run tests
         id: test
@@ -154,8 +158,8 @@ jobs:
         uses: actions/github-script@v7
         env:
           VERSION_OUTCOME: ${{ steps.version.outcome }}
-          MISE_OUTCOME: ${{ steps.mise_tools.outcome }}
           FMT_OUTCOME: ${{ steps.fmt.outcome }}
+          VET_OUTCOME: ${{ steps.vet.outcome }}
           LINT_OUTCOME: ${{ steps.lint.outcome }}
           TEST_OUTCOME: ${{ steps.test.outcome }}
           AMD64_OUTCOME: ${{ steps.build_amd64.outcome }}
@@ -203,16 +207,16 @@ jobs:
                 fix: `Main is \`${env.BASE_VERSION || "unknown"}\`, you're \`${env.CURRENT_VERSION || "unknown"}\`. Bump \`[vars].version\` in \`mise.toml\`, push.`,
               },
               {
-                name: "Install mise tools", step: "Install mise tools", outcome: env.MISE_OUTCOME, onlyIfFailed: true,
-                fix: "Not your fault, probably. Re-run the workflow, or ping a maintainer.",
-              },
-              {
                 name: "Formatting", step: "Check formatting", outcome: env.FMT_OUTCOME,
                 fix: "Run `gofmt -w $(git ls-files '*.go')`, push.",
               },
               {
-                name: "Lint", step: "Run lint", outcome: env.LINT_OUTCOME,
-                fix: "Run `mise run lint` locally, fix what it flags, push.",
+                name: "Vet", step: "Run go vet", outcome: env.VET_OUTCOME,
+                fix: "Run `go vet ./...` locally, fix what it flags, push.",
+              },
+              {
+                name: "Lint", step: "Run golangci-lint", outcome: env.LINT_OUTCOME,
+                fix: "Run `golangci-lint run ./...` locally, fix what it flags, push.",
               },
               {
                 name: "Tests", step: "Run tests", outcome: env.TEST_OUTCOME,
