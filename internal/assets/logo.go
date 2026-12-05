@@ -30,7 +30,7 @@ func logo() string {
 		logo[i] = mozPart + kitPart
 	}
 
-	return fmt.Sprintf("%s", strings.Join(logo, "\n"))
+	return fmt.Sprint(strings.Join(logo, "\n"))
 }
 func RenderLogo() string {
 	logo := logo()
