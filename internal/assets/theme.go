@@ -7,8 +7,6 @@ import (
 )
 
 var (
-	hasDarkBG = true
-
 	ColorAccent     color.Color = lipgloss.Color("#ff4b0c")
 	ColorForeground color.Color = lipgloss.ANSIColor(15)
 	ColorMuted      color.Color = lipgloss.ANSIColor(8)
@@ -16,7 +14,6 @@ var (
 )
 
 func SetDarkBackground(dark bool) {
-	hasDarkBG = dark
 	ld := lipgloss.LightDark(dark)
 
 	ColorForeground = ld(lipgloss.ANSIColor(0), lipgloss.ANSIColor(15))
