@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish Linux binaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Read and validate release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' mise.toml | head -n 1)"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid SemVer version in mise.toml: $version"
+            exit 1
+          fi
+
+          tag="v${version}"
+          if git rev-parse "$tag" >/dev/null 2>&1; then
+            echo "Tag $tag already exists; refusing to overwrite the release."
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Build Linux amd64
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          pkg=github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/version
+          GOOS=linux GOARCH=amd64 go build \
+            -ldflags "-X ${pkg}.Version=${VERSION}" \
+            -o dist/mozkit_linux_amd64 ./cmd/mozkit
+
+      - name: Build Linux arm64
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          pkg=github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/version
+          GOOS=linux GOARCH=arm64 go build \
+            -ldflags "-X ${pkg}.Version=${VERSION}" \
+            -o dist/mozkit_linux_arm64 ./cmd/mozkit
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum mozkit_linux_amd64 mozkit_linux_arm64 > SHA256SUMS
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            dist/mozkit_linux_amd64 \
+            dist/mozkit_linux_arm64 \
+            dist/SHA256SUMS \
+            --title "Mozkit $VERSION" \
+            --generate-notes

@@ -1,0 +1,79 @@
+name: Weekly security check
+
+on:
+  schedule:
+    - cron: "0 10 * * 6" # Saturday at 10:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  govulncheck:
+    name: govulncheck and go vet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Run govulncheck
+        id: vulncheck
+        continue-on-error: true
+        run: govulncheck ./...
+
+      - name: Run go vet
+        id: vet
+        continue-on-error: true
+        run: go vet ./...
+
+      - name: Create issue if checks fail
+        if: steps.vulncheck.outcome == 'failure' || steps.vet.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VULNCHECK_OUTCOME: ${{ steps.vulncheck.outcome }}
+          VET_OUTCOME: ${{ steps.vet.outcome }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="[Security] Weekly Go security check needs attention"
+          body="$(cat <<EOF
+          Ah shit, here we go again! The scheduled Go security checks need attention.
+
+          - govulncheck:
+            ```
+            ${VULNCHECK_OUTCOME}
+            ```
+          - go vet:
+            ```
+            ${VET_OUTCOME}
+            ```
+
+          [Check the logs, you absolute donut](${RUN_URL})
+          EOF
+          )"
+
+          existing="$(gh issue list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --search "$title in:title" \
+            --json title \
+            --jq '.[].title' | grep -Fxc "$title" || true)"
+
+          if [ "$existing" -eq 0 ]; then
+            gh issue create \
+              --repo "$REPOSITORY" \
+              --title "$title" \
+              --body "$body"
+          else
+            echo "An open issue for this scheduled check already exists."
+          fi
