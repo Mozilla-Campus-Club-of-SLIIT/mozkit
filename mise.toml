@@ -3,7 +3,7 @@ go = "1.27.4"
 golangci-lint = "2.14.0"
 
 [vars]
-version = "0.1.3"
+version = "0.1.6"
 codename = "तुर"
 
 [tasks.fmt]
