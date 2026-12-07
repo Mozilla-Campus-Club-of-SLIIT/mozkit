@@ -34,3 +34,14 @@ func TestScriptList(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverScripts(t *testing.T) {
+	paths, err := DiscoverScripts()
+	if err != nil {
+		t.Fatalf("discover failed: %v", err)
+	}
+	t.Logf("found %d toml files", len(paths))
+	for _, p := range paths {
+		t.Logf("  %s", p)
+	}
+}
