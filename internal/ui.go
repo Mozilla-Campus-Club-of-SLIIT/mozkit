@@ -137,7 +137,7 @@ func (m *Model) View() tea.View {
 
 		var banner string
 		if m.err != nil {
-			banner = lipgloss.NewStyle().Foreground(assets.ColorOrange).Bold(true).Render(m.err.Error())
+			banner = lipgloss.NewStyle().Foreground(assets.ColorAccent).Bold(true).Render(m.err.Error())
 		}
 
 		// m.height (total)
