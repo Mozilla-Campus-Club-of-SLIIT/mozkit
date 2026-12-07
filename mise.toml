@@ -1,9 +1,32 @@
 [tools]
 go = "1.27.4"
+golangci-lint = "2.14.0"
 
 [vars]
-version = "0.1.0"
+version = "0.2.2"
 codename = "तुर"
+
+[tasks.fmt]
+description = "Format Go source files"
+run = "gofmt -w $(git ls-files '*.go')"
+
+[tasks.fmt-check]
+description = "Fail if any Go source file is not gofmt-formatted"
+run = '''
+unformatted="$(gofmt -l $(git ls-files '*.go'))"
+if [ -n "$unformatted" ]; then
+  echo "These files need formatting:"
+  echo "$unformatted"
+  exit 1
+fi
+'''
+
+[tasks.lint]
+description = "Run go vet and golangci-lint"
+run = '''
+go vet ./...
+golangci-lint run ./...
+'''
 
 [tasks.dev]
 description = "Run mozkit with version and codename injected"

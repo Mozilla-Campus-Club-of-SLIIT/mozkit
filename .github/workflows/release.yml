@@ -1,0 +1,165 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      changed: ${{ steps.version.outputs.changed }}
+      major_changed: ${{ steps.version.outputs.major_changed }}
+    steps:
+      - name: Did the version change?
+        id: version
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const parse = (toml) => {
+              const m = toml.match(/^\s*version\s*=\s*"((\d+)\.\d+\.\d+[^"]*)"/m);
+              if (!m) throw new Error('version not found in mise.toml');
+              return { full: m[1], major: Number(m[2]) };
+            };
+            const read = async (ref) => {
+              const { data } = await github.rest.repos.getContent({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                path: 'mise.toml',
+                ref,
+              });
+              return parse(Buffer.from(data.content, 'base64').toString());
+            };
+            const now = await read(context.sha);
+            let before = null;
+            if (!/^0+$/.test(context.payload.before)) {
+              try {
+                before = await read(context.payload.before);
+              } catch (e) {
+                core.warning(`could not read mise.toml at ${context.payload.before}: ${e.message}`);
+              }
+            }
+            const changed = !before || now.full !== before.full;
+            // The release is only "Latest" when the first number changes (0.2.0 -> 1.0.0).
+            // Any other release is marked as a pre-release, which GitHub never makes "Latest".
+            const major = !before || now.major !== before.major;
+            core.setOutput('version', now.full);
+            core.setOutput('changed', String(changed));
+            core.setOutput('major_changed', String(major));
+            core.info(`version ${before ? before.full : 'none'} -> ${now.full}, changed=${changed}, major_changed=${major}`);
+
+  # The jobs run one after the other, and a known vulnerability stops the release.
+  # Only the builds of the architectures run side by side.
+  vuln:
+    name: vuln
+    needs: version
+    if: needs.version.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - run: govulncheck ./...
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: [version, vuln]
+    if: needs.version.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # one architecture failing does not cancel the other, which shows what else is wrong
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    # Runs repository code, so it is read-only and has no token.
+    # Publishing happens in the `release` job, which never runs repository code.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build linux/${{ matrix.arch }}
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GOARCH: ${{ matrix.arch }}
+          GOOS: linux
+        run: |
+          mkdir -p dist
+          pkg=github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/version
+          go build \
+            -ldflags "-X ${pkg}.Version=${VERSION}" \
+            -o "dist/mozkit_linux_${GOARCH}" ./cmd/mozkit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.arch }}
+          path: dist/mozkit_linux_*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: release
+    needs: [version, build]
+    if: needs.version.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # No checkout and no repository code here: this is the only job with write access.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          merge-multiple: true
+          path: dist
+      # The sums of exactly the files that are published, made here and not in the
+      # build job, so the build job (which runs repository code) cannot write them.
+      # Check a download with `sha256sum -c SHA256SUMS` next to the binaries.
+      - run: cd dist && sha256sum -- mozkit_linux_* > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          MAJOR_CHANGED: ${{ needs.version.outputs.major_changed }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          # a re-run of the workflow must not fail on, or change, a release that is out
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $tag already exists, nothing to do."
+            exit 0
+          fi
+          # "Latest" only when the first number changes (0.2.0 -> 1.0.0); any other
+          # release is a pre-release, which GitHub never makes "Latest"
+          if [ "$MAJOR_CHANGED" = "true" ]; then
+            kind=(--latest)
+          else
+            kind=(--prerelease)
+          fi
+          gh release create "$tag" dist/mozkit_linux_* dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Mozkit $VERSION" \
+            --target "$GITHUB_SHA" \
+            --generate-notes \
+            "${kind[@]}"
