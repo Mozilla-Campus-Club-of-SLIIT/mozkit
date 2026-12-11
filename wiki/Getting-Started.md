@@ -18,7 +18,7 @@ mise run dev
 mise run build
 ```
 
-`mise run dev` runs the app; `mise run build` writes `./mozkit`. Both inject the version and codename from `[vars]` in `mise.toml`, so the breadcrumb reads `mozkit://तुर/0.3.0/`. Override per run:
+`mise run dev` runs the app; `mise run build` writes `./mozkit`. Both inject the version and codename from `[vars]` in `mise.toml`, so the breadcrumb reads `mozkit://तुर/0.3.1/`. Override per run:
 
 ```bash
 mise run build 0.4.0 SomeName
@@ -30,7 +30,7 @@ Use the Go version pinned in `mise.toml`, then:
 
 ```bash
 PKG=github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/version
-LDFLAGS="-X $PKG.Version=0.3.0 -X $PKG.CodeName=तुर"
+LDFLAGS="-X $PKG.Version=0.3.1 -X $PKG.CodeName=तुर"
 
 go run -ldflags "$LDFLAGS" ./cmd/mozkit
 go build -ldflags "$LDFLAGS" -o mozkit ./cmd/mozkit

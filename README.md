@@ -33,8 +33,8 @@ Build from source with [mise](https://mise.jdx.dev), which installs the pinned G
 git clone https://github.com/Mozilla-Campus-Club-of-SLIIT/mozkit.git
 cd mozkit
 mise install      # installs the pinned Go version
-mise run dev      # run mozkit (shows mozkit://तुर/0.3.0/)
-mise run build    # build ./mozkit (shows mozkit://तुर/0.3.0/)
+mise run dev      # run mozkit (shows mozkit://तुर/0.3.1/)
+mise run build    # build ./mozkit (shows mozkit://तुर/0.3.1/)
 ```
 The version and codename come from `[vars]` in `mise.toml`. Change them there, or override per run: `mise run build 0.4.0 SomeName`.
 
@@ -43,7 +43,7 @@ The version and codename come from `[vars]` in `mise.toml`. Change them there, o
 Install the Go version pinned under `[tools]` in [`mise.toml`](mise.toml), then run the commands below from the repo root. Take the version and codename values from `[vars]` in `mise.toml`.
 ```bash
 PKG=github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/version
-LDFLAGS="-X $PKG.Version=0.3.0 -X $PKG.CodeName=तुर"
+LDFLAGS="-X $PKG.Version=0.3.1 -X $PKG.CodeName=तुर"
 
 # dev (run)
 go run -ldflags "$LDFLAGS" ./cmd/mozkit
