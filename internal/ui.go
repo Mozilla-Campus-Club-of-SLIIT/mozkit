@@ -9,6 +9,7 @@ import (
 	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/assets"
 	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/components"
 	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/engine"
+	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/engine/sudo"
 )
 
 type Model struct {
@@ -17,6 +18,7 @@ type Model struct {
 	content components.Page
 	stack   []engine.Item
 	err     error
+	sudo *sudo.Session
 }
 
 func NewModel() *Model {
@@ -29,6 +31,7 @@ func NewModel() *Model {
 
 	return &Model{
 		content: components.ListPage{Model: menu},
+		sudo:    sudo.NewSession(),
 	}
 }
 
@@ -63,6 +66,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch msg.String() {
 		case "ctrl+c":
+			m.sudo.Forget()
 			return m, tea.Quit
 		case "+":
 			if page, ok := m.content.(components.ListPage); ok {
@@ -90,7 +94,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 			if ok {
-				script, err := components.NewScript(item.Target, item.FromDisk, m.width, m.height)
+				script, err := components.NewScript(item.Target, item.FromDisk, m.width, m.height, m.sudo)
 				if err != nil {
 					m.err = err
 					m.content = m.goHome()
@@ -111,7 +115,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 				m.content = m.goHome()
-			} else if _, ok := m.content.(components.ScriptPage); ok {
+			} else if page, ok := m.content.(components.ScriptPage); ok {
+				if page.Prompting() {
+					break
+				}
 				if len(m.stack) > 0 {
 					m.stack = m.stack[:len(m.stack)-1]
 				}
