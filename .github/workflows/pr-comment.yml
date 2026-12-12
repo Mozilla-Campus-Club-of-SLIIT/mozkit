@@ -1,0 +1,270 @@
+name: PR check comment
+
+on:
+  workflow_run:
+    workflows: ["PR checks"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    name: Post PR check summary
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Runs from the base branch without checking out PR code so GITHUB_TOKEN
+    # keeps pull-requests: write even for pull requests opened from forks.
+    steps:
+      - name: Post summary comment
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const runUrl = run.html_url || `${context.serverUrl}/${owner}/${repo}/actions/runs/${run.id}`;
+
+            // Resolve the PR. For fork PRs, workflow_run.pull_requests is empty,
+            // so fall back to looking up the PR by fork owner + head branch / SHA.
+            let pr = null;
+            if (run.pull_requests?.length) {
+              const { data } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: run.pull_requests[0].number,
+              });
+              pr = data;
+            } else {
+              const forkOwner = run.head_repository?.owner?.login;
+              if (forkOwner && run.head_branch) {
+                const { data: prs } = await github.rest.pulls.list({
+                  owner,
+                  repo,
+                  state: "open",
+                  head: `${forkOwner}:${run.head_branch}`,
+                  per_page: 100,
+                });
+                pr = prs.find(p => p.head.sha === run.head_sha) || prs[0] || null;
+              }
+              if (!pr) {
+                const { data: prs } = await github.rest.pulls.list({
+                  owner,
+                  repo,
+                  state: "all",
+                  sort: "updated",
+                  direction: "desc",
+                  per_page: 100,
+                });
+                pr =
+                  prs.find(p => p.head.sha === run.head_sha) ||
+                  prs.find(
+                    p =>
+                      p.head.ref === run.head_branch &&
+                      p.head.repo?.owner?.login === forkOwner
+                  ) ||
+                  null;
+              }
+            }
+
+            if (!pr) {
+              core.warning(`Could not find an associated PR for workflow run ${run.id}.`);
+              return;
+            }
+
+            const issue_number = pr.number;
+            const author = pr.user.login;
+
+            // Fetch step outcomes and durations from the completed PR checks run.
+            const { data: jobsData } = await github.rest.actions.listJobsForWorkflowRun({
+              owner,
+              repo,
+              run_id: run.id,
+              per_page: 100,
+            });
+            const job =
+              jobsData.jobs.find(j => j.name === "Validate version, formatting, lint, and builds") ||
+              jobsData.jobs[0];
+
+            const stepsByName = new Map();
+            for (const step of job?.steps ?? []) {
+              stepsByName.set(step.name, step);
+            }
+
+            const stepOutcome = name => stepsByName.get(name)?.conclusion;
+            const stepDuration = name => {
+              const step = stepsByName.get(name);
+              if (!step?.started_at || !step?.completed_at) return undefined;
+              return Math.max(
+                0,
+                Math.round((new Date(step.completed_at) - new Date(step.started_at)) / 1000)
+              );
+            };
+
+            let artifactUrl = "";
+            if (stepOutcome("Upload PR build artifacts") === "success") {
+              try {
+                const { data: artifactsData } = await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,
+                  repo,
+                  run_id: run.id,
+                  per_page: 100,
+                });
+                const expectedName = `mozkit-pr-${issue_number}`;
+                const artifact = artifactsData.artifacts.find(
+                  a => a.name === expectedName && !a.expired
+                );
+                if (artifact) {
+                  artifactUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${run.id}/artifacts/${artifact.id}`;
+                }
+              } catch (error) {
+                core.warning(`Could not fetch workflow artifacts: ${error.message}`);
+              }
+            }
+
+            const parseVersion = toml => {
+              const match = toml.match(/^\s*version\s*=\s*"([^"]*)"/m);
+              return match ? match[1].replace(/[`\r\n]/g, "") : "unknown";
+            };
+
+            const readVersion = async (repoOwner, repoName, ref) => {
+              if (!repoOwner || !repoName || !ref) return "unknown";
+              try {
+                const { data } = await github.rest.repos.getContent({
+                  owner: repoOwner,
+                  repo: repoName,
+                  path: "mise.toml",
+                  ref,
+                });
+                if ("content" in data) {
+                  return parseVersion(Buffer.from(data.content, "base64").toString("utf8"));
+                }
+              } catch (error) {
+                // GITHUB_TOKEN is scoped to the base repo and may get 403 on a fork;
+                // fall back to raw.githubusercontent.com for public forks.
+                try {
+                  const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/${encodeURIComponent(ref)}/mise.toml`;
+                  const res = await fetch(rawUrl);
+                  if (res.ok) {
+                    return parseVersion(await res.text());
+                  }
+                } catch (_) {
+                  // Ignore fallback error and log original failure below.
+                }
+                core.warning(
+                  `Could not read mise.toml at ${repoOwner}/${repoName}@${ref}: ${error.message}`
+                );
+              }
+              return "unknown";
+            };
+
+            let baseVersion = "unknown";
+            let currentVersion = "unknown";
+            if (stepOutcome("Check SemVer increase") === "failure") {
+              const headOwner = pr.head.repo?.owner?.login || run.head_repository?.owner?.login;
+              const headRepo = pr.head.repo?.name || run.head_repository?.name;
+              [baseVersion, currentVersion] = await Promise.all([
+                readVersion(owner, repo, pr.base.ref),
+                readVersion(headOwner, headRepo, run.head_sha),
+              ]);
+            }
+
+            const formatTime = seconds => {
+              if (seconds === undefined) return "-";
+              return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
+            };
+
+            const archFix = arch =>
+              `Run \`GOOS=linux GOARCH=${arch} go build ./cmd/mozkit\`, fix the errors, push.`;
+
+            const checks = [
+              {
+                name: "SemVer increase", step: "Check SemVer increase",
+                outcome: stepOutcome("Check SemVer increase"),
+                fix: `Main is \`${baseVersion}\`, you're \`${currentVersion}\`. Bump \`[vars].version\` in \`mise.toml\`, push.`,
+              },
+              {
+                name: "Formatting", step: "Check formatting",
+                outcome: stepOutcome("Check formatting"),
+                fix: "Run `gofmt -w $(git ls-files '*.go')`, push.",
+              },
+              {
+                name: "Vet", step: "Run go vet",
+                outcome: stepOutcome("Run go vet"),
+                fix: "Run `go vet ./...` locally, fix what it flags, push.",
+              },
+              {
+                name: "Lint", step: "Run golangci-lint",
+                outcome: stepOutcome("Run golangci-lint"),
+                fix: "Run `golangci-lint run ./...` locally, fix what it flags, push.",
+              },
+              {
+                name: "Tests", step: "Run tests",
+                outcome: stepOutcome("Run tests"),
+                fix: "Run `go test ./...` locally, fix the failures, push.",
+              },
+              {
+                name: "Linux amd64 build", step: "Build Linux amd64",
+                outcome: stepOutcome("Build Linux amd64"),
+                fix: archFix("amd64"),
+              },
+              {
+                name: "Linux arm64 build", step: "Build Linux arm64",
+                outcome: stepOutcome("Build Linux arm64"),
+                fix: archFix("arm64"),
+              },
+              {
+                name: "Upload build artifacts", step: "Upload PR build artifacts",
+                outcome: stepOutcome("Upload PR build artifacts"),
+                onlyIfFailed: true,
+                fix: "Not your fault, probably. Re-run the workflow, or ping a maintainer.",
+              },
+            ].filter(check => !check.onlyIfFailed || check.outcome === "failure");
+
+            const status = value =>
+              value === "success" ? "✅ passed" :
+              value === "failure" ? "❌ failed" :
+              value === "skipped" ? "⏭️ skipped" : "⏳ not completed";
+
+            const allPassed = checks.every(check => check.outcome === "success") && artifactUrl;
+
+            let body;
+            if (allPassed) {
+              body = `@${author}, that's a certified W. All checks passed. +1000 aura.\n`;
+              body += `Your binaries are in the [PR build artifacts](${artifactUrl}), and they expire in 7 days.\n\n`;
+              body += `| Check | Result | Time |\n| --- | --- | --- |\n`;
+              for (const check of checks) {
+                body += `| ${check.name} | ${status(check.outcome)} | ${formatTime(stepDuration(check.step))} |\n`;
+              }
+            } else {
+              body = `@${author}, we need to talk. Some checks failed.\n\n`;
+              body += `| Check | Result | Time | How to fix it |\n| --- | --- | --- | --- |\n`;
+              for (const check of checks) {
+                const fix = check.outcome === "success" || check.outcome === "skipped" ? "" : check.fix;
+                body += `| ${check.name} | ${status(check.outcome)} | ${formatTime(stepDuration(check.step))} | ${fix} |\n`;
+              }
+              body += `\n[The crime scene is here](${runUrl})\n`;
+            }
+
+            const marker = "<!-- mozkit-pr-check-summary -->";
+            body += `\n${marker}`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner, repo, issue_number, per_page: 100
+            });
+
+            const existing = comments.find(comment =>
+              comment.user.type === "Bot" && comment.body.includes(marker)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner, repo, comment_id: existing.id, body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number, body
+              });
+            }
