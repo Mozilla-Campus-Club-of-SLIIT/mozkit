@@ -7,7 +7,7 @@ import (
 )
 
 var skipDirs = map[string]bool{
-	".git": true,
+	".git":         true,
 	"node_modules": true,
 }
 
