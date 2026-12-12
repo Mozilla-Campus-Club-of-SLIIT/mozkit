@@ -18,7 +18,7 @@ type Model struct {
 	content components.Page
 	stack   []engine.Item
 	err     error
-	sudo *sudo.Session
+	sudo    *sudo.Session
 }
 
 func NewModel() *Model {

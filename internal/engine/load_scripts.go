@@ -25,9 +25,8 @@ type Action struct {
 	Description string   `toml:"description"`
 	Tool        string   `toml:"tool"`
 	Arguments   []string `toml:"arguments"`
-	Sudo bool `toml:"sudo"`
+	Sudo        bool     `toml:"sudo"`
 }
-
 
 func (a Action) NeedsPrivilege() bool {
 	return a.Sudo
