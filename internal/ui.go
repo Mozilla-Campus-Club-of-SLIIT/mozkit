@@ -111,7 +111,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 				m.content = m.goHome()
-			} else if _, ok := m.content.(components.ScriptPage); ok {
+			} else if page, ok := m.content.(components.ScriptPage); ok {
+				if page.Prompting() {
+					break
+				}
 				if len(m.stack) > 0 {
 					m.stack = m.stack[:len(m.stack)-1]
 				}

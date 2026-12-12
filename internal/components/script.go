@@ -2,14 +2,15 @@ package components
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/assets"
 	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/engine"
+	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/engine/tools"
 )
 
 var (
@@ -25,6 +26,10 @@ type bashOutputMsg struct {
 	Err    error
 }
 
+type sudoAuthMsg struct {
+	Err error
+}
+
 type ScriptPage struct {
 	Model       viewport.Model
 	Script      engine.Script
@@ -34,6 +39,17 @@ type ScriptPage struct {
 	Executed    bool
 	actionIndex int
 	outputBuf   string
+
+	sudo       *tools.SudoSession
+	prompting  bool
+	checking   bool
+	pwInput    textinput.Model
+	pwErr      string
+	pendingIdx int
+}
+
+func (p ScriptPage) Prompting() bool {
+	return p.prompting
 }
 
 func (p ScriptPage) SetSize(width, height int) Page {
@@ -44,6 +60,10 @@ func (p ScriptPage) SetSize(width, height int) Page {
 
 func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 	var cmd tea.Cmd
+
+	if p.prompting {
+		return p.updatePrompt(msg)
+	}
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -61,36 +81,17 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 		}
 
 	case bashOutputMsg:
-		p.outputBuf += descStyle.Render("# "+p.Script.Actions[msg.Index].Description) + "\n"
-		cmdLine := strings.Join(p.Script.Actions[msg.Index].Arguments, " ")
-		p.outputBuf += cmdStyle.Render("$ "+cmdLine) + "\n"
-		if msg.Err != nil {
-			p.outputBuf += errStyle.Render(fmt.Sprintf("(error: %v)", msg.Err)) + "\n"
-		}
-		if len(msg.Output) > 0 {
-			p.outputBuf += outStyle.Render(msg.Output)
-			if msg.Output[len(msg.Output)-1] != '\n' {
-				p.outputBuf += "\n"
-			}
-		}
-		if msg.Index < len(p.Script.Actions)-1 {
-			p.outputBuf += "\n"
-		}
-
-		p.Model.SetContent(p.outputBuf)
+		p.appendResult(msg.Index, msg.Output, msg.Err)
 
 		next := msg.Index + 1
 		if next < len(p.Script.Actions) {
-			p.actionIndex = next
-			return p, p.runAction(next)
+			return p.startAction(next)
 		}
-		p.Executed = true
-		p.Running = false
+		p.finish()
 	}
 
 	if p.Confirmed && !p.Running && !p.Executed {
 		p.Running = true
-		p.actionIndex = 0
 		p.Model.LeftGutterFunc = func(info viewport.GutterContext) string {
 			if info.Soft {
 				return "     │ "
@@ -100,27 +101,168 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 			}
 			return fmt.Sprintf("%4d │ ", info.Index+1)
 		}
-		return p, p.runAction(0)
+		return p.startAction(0)
 	}
 
 	p.Model, cmd = p.Model.Update(msg)
 	return p, cmd
 }
 
+func (p ScriptPage) updatePrompt(msg tea.Msg) (Page, tea.Cmd) {
+	switch msg := msg.(type) {
+	case sudoAuthMsg:
+		p.checking = false
+		if msg.Err != nil {
+			p.pwErr = msg.Err.Error()
+			return p, p.pwInput.Focus()
+		}
+		p.prompting = false
+		p.pwErr = ""
+		p.pwInput.Blur()
+		return p, p.runAction(p.pendingIdx)
+
+	case tea.KeyPressMsg:
+		if p.checking {
+			return p, nil
+		}
+		switch msg.String() {
+		case "esc":
+			p.prompting = false
+			p.pwInput.Reset()
+			p.pwInput.Blur()
+			p.outputBuf += errStyle.Render("(cancelled: administrator password was not provided, script stopped)") + "\n"
+			p.Model.SetContent(p.outputBuf)
+			p.finish()
+			return p, nil
+		case "enter":
+			password := p.pwInput.Value()
+			p.pwInput.Reset()
+			if password == "" {
+				p.pwErr = "password cannot be empty"
+				return p, nil
+			}
+			p.checking = true
+			p.pwErr = ""
+			p.pwInput.Blur()
+			session := p.sudo
+			return p, func() tea.Msg {
+				return sudoAuthMsg{Err: session.Authenticate(password)}
+			}
+		}
+	}
+
+	var cmd tea.Cmd
+	p.pwInput, cmd = p.pwInput.Update(msg)
+	return p, cmd
+}
+
+func (p ScriptPage) startAction(index int) (Page, tea.Cmd) {
+	p.actionIndex = index
+	if p.Script.Actions[index].Sudo {
+		need, err := p.sudo.NeedsPassword()
+		if err != nil {
+			p.appendResult(index, "", err)
+			p.finish()
+			return p, nil
+		}
+		if need {
+			p.prompting = true
+			p.pendingIdx = index
+			p.pwErr = ""
+			p.pwInput.Reset()
+			return p, p.pwInput.Focus()
+		}
+	}
+	return p, p.runAction(index)
+}
+
+func (p *ScriptPage) appendResult(index int, output string, err error) {
+	action := p.Script.Actions[index]
+	p.outputBuf += descStyle.Render("# "+action.Description) + "\n"
+	cmdLine := strings.Join(action.Arguments, " ")
+	if action.Sudo {
+		cmdLine = "sudo " + cmdLine
+	}
+	p.outputBuf += cmdStyle.Render("$ "+cmdLine) + "\n"
+	if err != nil {
+		p.outputBuf += errStyle.Render(fmt.Sprintf("(error: %v)", err)) + "\n"
+	}
+	if len(output) > 0 {
+		p.outputBuf += outStyle.Render(output)
+		if output[len(output)-1] != '\n' {
+			p.outputBuf += "\n"
+		}
+	}
+	if index < len(p.Script.Actions)-1 {
+		p.outputBuf += "\n"
+	}
+	p.Model.SetContent(p.outputBuf)
+}
+
+func (p *ScriptPage) finish() {
+	p.Executed = true
+	p.Running = false
+	p.sudo.Clear()
+}
+
 func (p ScriptPage) runAction(index int) tea.Cmd {
 	action := p.Script.Actions[index]
+	var session *tools.SudoSession
+	if action.Sudo {
+		session = p.sudo
+	}
 	return func() tea.Msg {
-		cmd := exec.Command("bash", "-c", strings.Join(action.Arguments, " "))
-		output, err := cmd.CombinedOutput()
+		output, err := tools.RunBash(action.Arguments, session)
 		return bashOutputMsg{
 			Index:  index,
-			Output: string(output),
+			Output: output,
 			Err:    err,
 		}
 	}
 }
 
+func (p ScriptPage) promptView() string {
+	title := lipgloss.NewStyle().Foreground(assets.ColorForeground).Bold(true).Render(
+		"Administrator rights needed",
+	)
+	action := p.Script.Actions[p.pendingIdx]
+	reason := lipgloss.NewStyle().Foreground(assets.ColorMuted).Render(
+		fmt.Sprintf("\"%s\" needs sudo.\nEnter your password. It is asked once and kept in memory only.", action.Description),
+	)
+
+	var status string
+	switch {
+	case p.checking:
+		status = lipgloss.NewStyle().Foreground(assets.ColorMuted).Render("checking...")
+	case p.pwErr != "":
+		status = errStyle.Bold(true).Render(p.pwErr)
+	}
+
+	hint := lipgloss.NewStyle().Foreground(assets.ColorAccent).Bold(true).Render(
+		"enter: confirm | esc: cancel and stop the script",
+	)
+
+	parts := []string{title, "", reason, "", p.pwInput.View()}
+	if status != "" {
+		parts = append(parts, "", status)
+	}
+	parts = append(parts, "", hint)
+
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(assets.ColorAccent).
+		Padding(1, 2).
+		Width(64).
+		Render(lipgloss.JoinVertical(lipgloss.Left, parts...))
+
+	return lipgloss.Place(p.Model.Width(), p.Model.Height(), lipgloss.Center, lipgloss.Center, box)
+}
+
 func (p ScriptPage) View() string {
+	if p.prompting {
+		return p.promptView()
+	}
+
 	if p.Running || p.Executed {
 		return p.Model.View()
 	}
@@ -144,12 +286,25 @@ func (p ScriptPage) View() string {
 
 		content += "Actions:\n"
 		for i, action := range p.Script.Actions {
-			content += fmt.Sprintf("\t%d. %s\n", i+1, action.Description)
+			line := fmt.Sprintf("\t%d. %s", i+1, action.Description)
+			if action.Sudo {
+				line += " (sudo)"
+			}
+			content += line + "\n"
 		}
 	}
 
 	p.Model.SetContent(content)
 	return p.Model.View()
+}
+
+func newPasswordInput() textinput.Model {
+	in := textinput.New()
+	in.Prompt = "password: "
+	in.EchoMode = textinput.EchoPassword
+	in.EchoCharacter = '•'
+	in.SetWidth(48)
+	return in
 }
 
 func NewScript(target string, fromDisk bool, width, height int) (ScriptPage, error) {
@@ -171,5 +326,7 @@ func NewScript(target string, fromDisk bool, width, height int) (ScriptPage, err
 		Script:     script,
 		EnterCount: -1,
 		Confirmed:  false,
+		sudo:       tools.NewSudoSession(),
+		pwInput:    newPasswordInput(),
 	}, nil
 }

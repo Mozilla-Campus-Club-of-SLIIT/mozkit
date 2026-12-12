@@ -21,14 +21,17 @@ func (i Item) Title() string       { return i.TitleStr }
 func (i Item) Description() string { return i.DescStr }
 func (i Item) FilterValue() string { return i.TitleStr }
 
+type Action struct {
+	Description string   `toml:"description"`
+	Tool        string   `toml:"tool"`
+	Arguments   []string `toml:"arguments"`
+	Sudo        bool     `toml:"sudo"`
+}
+
 type Script struct {
-	Title       string `toml:"title"`
-	Description string `toml:"description"`
-	Actions     []struct {
-		Description string   `toml:"description"`
-		Tool        string   `toml:"tool"`
-		Arguments   []string `toml:"arguments"`
-	} `toml:"action"`
+	Title       string   `toml:"title"`
+	Description string   `toml:"description"`
+	Actions     []Action `toml:"action"`
 }
 
 func validateItem(item Item, location string) {
