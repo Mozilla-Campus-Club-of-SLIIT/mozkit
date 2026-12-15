@@ -1,7 +1,9 @@
 package components
 
 import (
+	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -37,10 +39,13 @@ type ScriptPage struct {
 	Confirmed   bool
 	Running     bool
 	Executed    bool
+	Overview    bool
 	actionIndex int
 	outputBuf   string
 
 	sudo       *tools.SudoSession
+	cancel     context.CancelFunc
+	stopping   bool
 	prompting  bool
 	checking   bool
 	pwInput    textinput.Model
@@ -68,10 +73,24 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		k := msg.String()
-		if (p.Running || p.Executed) && (k == "q" || k == "esc") {
-			return p, nil
+		if k == "esc" {
+			if p.Running {
+				if p.cancel == nil {
+					return p.returnToPreview(), nil
+				}
+				p.stopping = true
+				p.cancel()
+				return p, nil
+			}
+			if p.Executed {
+				return p.returnToPreview(), nil
+			}
 		}
-		if !p.Confirmed && !p.Running {
+		if !p.Running && !p.Executed {
+			if k == "ctrl+o" {
+				p.Overview = !p.Overview
+				return p, nil
+			}
 			if k == "enter" {
 				p.EnterCount++
 				if p.EnterCount >= 3 {
@@ -81,6 +100,13 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 		}
 
 	case bashOutputMsg:
+		if p.stopping {
+			return p.returnToPreview(), nil
+		}
+		if p.cancel != nil {
+			p.cancel()
+			p.cancel = nil
+		}
 		p.appendResult(msg.Index, msg.Output, msg.Err)
 
 		next := msg.Index + 1
@@ -91,6 +117,8 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 	}
 
 	if p.Confirmed && !p.Running && !p.Executed {
+		p.outputBuf = ""
+		p.Model.SetContent("")
 		p.Running = true
 		p.Model.LeftGutterFunc = func(info viewport.GutterContext) string {
 			if info.Soft {
@@ -111,6 +139,9 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 func (p ScriptPage) updatePrompt(msg tea.Msg) (Page, tea.Cmd) {
 	switch msg := msg.(type) {
 	case sudoAuthMsg:
+		if !p.prompting {
+			return p, nil
+		}
 		p.checking = false
 		if msg.Err != nil {
 			p.pwErr = msg.Err.Error()
@@ -119,22 +150,16 @@ func (p ScriptPage) updatePrompt(msg tea.Msg) (Page, tea.Cmd) {
 		p.prompting = false
 		p.pwErr = ""
 		p.pwInput.Blur()
-		return p, p.runAction(p.pendingIdx)
+		return p.runAction(p.pendingIdx)
 
 	case tea.KeyPressMsg:
-		if p.checking {
-			return p, nil
-		}
 		switch msg.String() {
 		case "esc":
-			p.prompting = false
-			p.pwInput.Reset()
-			p.pwInput.Blur()
-			p.outputBuf += errStyle.Render("(cancelled: administrator password was not provided, script stopped)") + "\n"
-			p.Model.SetContent(p.outputBuf)
-			p.finish()
-			return p, nil
+			return p.returnToPreview(), nil
 		case "enter":
+			if p.checking {
+				return p, nil
+			}
 			password := p.pwInput.Value()
 			p.pwInput.Reset()
 			if password == "" {
@@ -173,7 +198,7 @@ func (p ScriptPage) startAction(index int) (Page, tea.Cmd) {
 			return p, p.pwInput.Focus()
 		}
 	}
-	return p, p.runAction(index)
+	return p.runAction(index)
 }
 
 func (p *ScriptPage) appendResult(index int, output string, err error) {
@@ -202,17 +227,48 @@ func (p *ScriptPage) appendResult(index int, output string, err error) {
 func (p *ScriptPage) finish() {
 	p.Executed = true
 	p.Running = false
+	p.stopping = false
+	if p.cancel != nil {
+		p.cancel()
+		p.cancel = nil
+	}
 	p.sudo.Clear()
 }
 
-func (p ScriptPage) runAction(index int) tea.Cmd {
+func (p ScriptPage) returnToPreview() ScriptPage {
+	p.Running = false
+	p.Executed = false
+	p.Confirmed = false
+	p.EnterCount = 0
+	p.actionIndex = 0
+	p.stopping = false
+	p.prompting = false
+	p.checking = false
+	p.pwErr = ""
+	p.pwInput.Reset()
+	p.pwInput.Blur()
+	p.Model.SetContent("")
+	p.sudo.Clear()
+	return p
+}
+
+func (p ScriptPage) StopExecution() {
+	if p.cancel != nil {
+		p.cancel()
+	}
+	p.sudo.Clear()
+}
+
+func (p ScriptPage) runAction(index int) (Page, tea.Cmd) {
 	action := p.Script.Actions[index]
 	var session *tools.SudoSession
 	if action.Sudo {
 		session = p.sudo
 	}
-	return func() tea.Msg {
-		output, err := tools.RunBash(action.Arguments, session)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	return p, func() tea.Msg {
+		output, err := tools.RunBash(ctx, action.Arguments, session)
 		return bashOutputMsg{
 			Index:  index,
 			Output: output,
@@ -273,7 +329,7 @@ func (p ScriptPage) View() string {
 		content = "running..."
 	} else {
 		content = lipgloss.NewStyle().Foreground(assets.ColorForeground).Bold(true).Render(
-			"Hey! This script is going to run the following actions. Do you want to continue?\nKeep in mind that there is no undo, and it cannot be stopped in the middle.",
+			"Hey! This script is going to run the following actions. Do you want to continue?\nCompleted actions cannot be undone. You can stop the current action with ESC.",
 		)
 
 		content += "\n\n"
@@ -289,6 +345,13 @@ func (p ScriptPage) View() string {
 			line := fmt.Sprintf("\t%d. %s", i+1, action.Description)
 			if action.Sudo {
 				line += " (sudo)"
+			}
+			if p.Overview {
+				args := make([]string, len(action.Arguments))
+				for j, arg := range action.Arguments {
+					args[j] = strconv.Quote(arg)
+				}
+				line += fmt.Sprintf("\n\t   tool: %s\n\t   arguments: [%s]", action.Tool, strings.Join(args, ", "))
 			}
 			content += line + "\n"
 		}
