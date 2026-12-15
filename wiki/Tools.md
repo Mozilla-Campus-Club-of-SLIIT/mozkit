@@ -20,6 +20,16 @@ Actions run a tool by name. The script format is documented in [Script File Form
 
 All tools expand `~` in paths. Actions that change system locations should set `sudo = true`.
 
+### Sudo password
+
+When an action with `sudo = true` is about to run, Mozkit opens a popup asking for your sudo password.
+
+- It is asked at most once per run and reused for every later `sudo` action in that run.
+- The input is masked. The password is kept in memory only, passed to `sudo` on stdin, never logged, and never shown in the preview, overview, or output. It is wiped when the run ends.
+- A wrong password shows an inline error so you can try again. `esc` cancels the popup and stops the script.
+- No popup appears if sudo is not needed: when Mozkit already runs as root, or when sudo is configured to need no password.
+- Tools build privileged commands through `tools.SudoSession.Command`, so every tool shares the same session.
+
 ## `bash`
 
 Runs `arguments` joined with spaces through `bash -c`. Use it for one-off commands or when no dedicated tool exists.
