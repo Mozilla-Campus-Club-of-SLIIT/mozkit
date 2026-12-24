@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -251,5 +252,82 @@ func TestValidateDoesNotExecuteTool(t *testing.T) {
 
 	if called {
 		t.Fatal("Validate must not execute the tool")
+	}
+}
+
+func TestValidateToolWithoutRunFunction(t *testing.T) {
+	registry["missing-run-test"] = Tool{
+		MinArgs: 1,
+		MaxArgs: 1,
+	}
+
+	t.Cleanup(func() {
+		delete(registry, "missing-run-test")
+	})
+
+	err := Validate("missing-run-test", []string{"hello"}, false)
+
+	if err == nil {
+		t.Fatal("expected missing execution function error")
+	}
+
+	if !strings.Contains(err.Error(), "no execution function") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateEmptyPath(t *testing.T) {
+	registry["empty-path-test"] = Tool{
+		Arguments: []Argument{
+			{Name: "path", IsPath: true},
+		},
+		MinArgs: 1,
+		MaxArgs: 1,
+
+		Run: func(_ []string, _ *SudoSession) (string, error) {
+			t.Error("invalid tool must not execute")
+			return "", nil
+		},
+	}
+
+	t.Cleanup(func() {
+		delete(registry, "empty-path-test")
+	})
+
+	_, err := Run("empty-path-test", []string{""}, nil)
+
+	if err == nil {
+		t.Fatal("expected empty path validation error")
+	}
+
+	if !strings.Contains(err.Error(), "cannot be empty") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestRunPropagatesExecutionError(t *testing.T) {
+	expectedErr := errors.New("execution failed")
+
+	registry["execution-error-test"] = Tool{
+		MinArgs: 0,
+		MaxArgs: 0,
+
+		Run: func(_ []string, _ *SudoSession) (string, error) {
+			return "partial output", expectedErr
+		},
+	}
+
+	t.Cleanup(func() {
+		delete(registry, "execution-error-test")
+	})
+
+	output, err := Run("execution-error-test", nil, nil)
+
+	if !errors.Is(err, expectedErr) {
+		t.Errorf("expected %v, got %v", expectedErr, err)
+	}
+
+	if output != "partial output" {
+		t.Errorf("unexpected output: %q", output)
 	}
 }

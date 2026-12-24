@@ -157,3 +157,39 @@ arguments = ["hello"]
 		t.Fatalf("expected marker file not to exist, got: %v", err)
 	}
 }
+
+func TestLoadScriptFromDiskRejectsUnknownTool(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invalid.toml")
+
+	raw := []byte(`
+title = "Invalid script"
+description = "Test disk script validation"
+
+[[action]]
+description = "Unknown tool"
+tool = "nonexistent"
+arguments = ["hello"]
+`)
+
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := LoadScriptFromDisk(path)
+
+	if err == nil {
+		t.Fatal("expected script validation error")
+	}
+
+	if !strings.Contains(err.Error(), "unknown tool") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadScriptMissingFile(t *testing.T) {
+	_, err := LoadScript("nonexistent-script.toml")
+
+	if err == nil {
+		t.Fatal("expected embedded script loading error")
+	}
+}

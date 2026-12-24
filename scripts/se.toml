@@ -1,32 +1,37 @@
 title = "Software Developer Starter Pack for beginner"
-description = "Install essential runtimes, version managers, containers, editors, and terminal utilities for a complete development environment."
+description = "Install Node.js, Java, Git, Docker and VS Code on Ubuntu (amd64)."
+
+[[action]]
+description = "Update package lists and install prerequisites"
+tool = "bash"
+arguments = ["apt-get update && apt-get install -y curl unzip ca-certificates"]
+sudo = true
 
 [[action]]
 description = "Install Node.js LTS (via fnm version manager)"
-tool = "install"
-arguments = ["fnm", "nodejs-lts"]
+tool = "bash"
+arguments = ['set -o pipefail; curl -fsSL https://fnm.vercel.app/install | bash && "${XDG_DATA_HOME:-$HOME/.local/share}/fnm/fnm" install --lts']
 
 [[action]]
-description = "Install Java Development Kit (JDK 17 or 21)"
-tool = "install"
-arguments = ["openjdk", "temurin-21"]
+description = "Install Java Development Kit (JDK 21)"
+tool = "bash"
+arguments = ["apt-get install -y openjdk-21-jdk"]
+sudo = true
 
 [[action]]
 description = "Install Git Version Control"
-tool = "install"
-arguments = ["git"]
+tool = "bash"
+arguments = ["apt-get install -y git"]
+sudo = true
 
 [[action]]
-description = "Install Docker Desktop for Containerization"
-tool = "install"
-arguments = ["docker-desktop"]
+description = "Install Docker Engine for Containerization"
+tool = "bash"
+arguments = ["apt-get install -y docker.io"]
+sudo = true
 
 [[action]]
 description = "Install Visual Studio Code"
-tool = "install"
-arguments = ["vscode"]
-
-[[action]]
-description = "Install Windows Terminal (Enhanced Console)"
-tool = "install"
-arguments = ["windows-terminal"]
+tool = "bash"
+arguments = ['echo "code code/add-microsoft-repo boolean true" | debconf-set-selections && d=$(mktemp -d) && curl -fsSL -o "$d/code.deb" "https://go.microsoft.com/fwlink/?LinkID=760868" && DEBIAN_FRONTEND=noninteractive apt-get install -y "$d/code.deb"']
+sudo = true
