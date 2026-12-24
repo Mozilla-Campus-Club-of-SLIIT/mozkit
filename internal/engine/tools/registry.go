@@ -95,11 +95,10 @@ func Validate(name string, args []string, sudo bool) error {
 }
 
 func Run(name string, args []string, sudo *SudoSession) (string, error) {
-	if err := Validate(name, args, sudo != nil); err != nil {
+	tool, prepared, err := prepare(name, args, sudo != nil)
+	if err != nil {
 		return "", err
 	}
 
-	tool, _ := Lookup(name)
-
-	return tool.Run(args, sudo)
+	return tool.Run(prepared, sudo)
 }
