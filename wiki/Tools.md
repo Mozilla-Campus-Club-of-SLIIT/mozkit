@@ -191,4 +191,45 @@ arguments = ["~/.config/mozkit/greeting.txt", "Hello {{name}}, your editor is {{
 
 ## Adding a new tool
 
-Tools live in `internal/engine/tools/`, one file per tool, plus a registry entry. Each tool declares the arguments it expects; the same declaration powers validation and the overview. See [Architecture](Architecture.md).
+1. Create a file in `internal/engine/tools/`:
+
+```go
+package tools
+
+var exampleTool = Tool{
+	Arguments:   []Argument{{Name: "message"}},
+	MinArgs:     1,
+	MaxArgs:     1, // -1 means unlimited
+	SupportSudo: false,
+	Run: func(args []string, _ *SudoSession) (string, error) {
+		return args[0], nil
+	},
+}
+```
+
+2. Register it in `registry.go`:
+
+```go
+var registry = map[string]Tool{
+	"bash":    bashTool,
+	"example": exampleTool,
+}
+```
+
+3. Use it in a script:
+
+```toml
+[[action]]
+description = "Display a message"
+tool = "example"
+arguments = ["Hello MozKit"]
+```
+
+**Notes**
+
+- Set `IsPath: true` on path arguments to expand `~`.
+- Add an optional `Validate` function for extra checks. It must not change the system.
+- For sudo, set `SupportSudo: true` and use the given `SudoSession`. It is `nil` when sudo isn't needed.
+- All actions are validated before a script can run. Unknown tools are rejected, never passed to `bash`.
+- Interactive tools may also need UI changes.
+- Add tests for arguments, success and errors, using temporary directories for files.

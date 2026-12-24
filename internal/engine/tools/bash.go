@@ -1,9 +1,29 @@
 package tools
 
 import (
+	"fmt"
 	"os/exec"
 	"strings"
 )
+
+var bashTool = Tool{
+	Arguments: []Argument{
+		{Name: "command and shell arguments"},
+	},
+	MinArgs:     1,
+	MaxArgs:     -1,
+	SupportSudo: true,
+
+	Validate: func(args []string) error {
+		if strings.TrimSpace(strings.Join(args, "")) == "" {
+			return fmt.Errorf("command cannot be empty")
+		}
+
+		return nil
+	},
+
+	Run: RunBash,
+}
 
 func RunBash(args []string, sudo *SudoSession) (string, error) {
 	script := strings.Join(args, " ")
