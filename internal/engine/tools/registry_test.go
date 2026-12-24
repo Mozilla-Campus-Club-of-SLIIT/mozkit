@@ -94,7 +94,7 @@ func TestRunBashThroughRegistry(t *testing.T) {
 		t.Fatalf("unexpected execution error: %v", err)
 	}
 
-	if strings.TrimSpace(output) != "Hello Mozkit" {
+	if strings.TrimSpace(output) != "Hello Mozkit!" {
 		t.Errorf("unexpected output: %q", output)
 	}
 }
