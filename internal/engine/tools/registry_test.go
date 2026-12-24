@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -176,5 +177,79 @@ func TestToolRestrictions(t *testing.T) {
 
 	if err == nil {
 		t.Error("expected unsupported sudo error")
+	}
+}
+
+func TestRunExpandsPathArguments(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	registry["path-test-tool"] = Tool{
+		Arguments: []Argument{
+			{Name: "path", IsPath: true},
+			{Name: "content", IsPath: false},
+		},
+
+		MinArgs:     2,
+		MaxArgs:     2,
+		SupportSudo: false,
+
+		Run: func(args []string, _ *SudoSession) (string, error) {
+			expectedPath := filepath.Join(home, "notes.txt")
+
+			if args[0] != expectedPath {
+				t.Errorf("path = %q, want %q", args[0], expectedPath)
+			}
+
+			if args[1] != "~/hello" {
+				t.Errorf("content was unexpectedly modified: %q", args[1])
+			}
+
+			return args[0], nil
+		},
+	}
+
+	t.Cleanup(func() {
+		delete(registry, "path-test-tool")
+	})
+
+	args := []string{"~/notes.txt", "~/hello"}
+
+	_, err := Run("path-test-tool", args, nil)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if args[0] != "~/notes.txt" {
+		t.Errorf("original arguments were modified: %v", args)
+	}
+}
+
+func TestValidateDoesNotExecuteTool(t *testing.T) {
+	called := false
+
+	registry["validation-test-tool"] = Tool{
+		MinArgs: 1,
+		MaxArgs: 1,
+
+		Run: func(args []string, _ *SudoSession) (string, error) {
+			called = true
+			return "", nil
+		},
+	}
+
+	t.Cleanup(func() {
+		delete(registry, "validation-test-tool")
+	})
+
+	err := Validate("validation-test-tool", []string{"hello"}, false)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if called {
+		t.Fatal("Validate must not execute the tool")
 	}
 }
