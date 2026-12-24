@@ -20,7 +20,7 @@ var (
 	errStyle  = lipgloss.NewStyle().Foreground(assets.ColorAccent)
 )
 
-type bashOutputMsg struct {
+type toolOutputMsg struct {
 	Index  int
 	Output string
 	Err    error
@@ -80,7 +80,7 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 			}
 		}
 
-	case bashOutputMsg:
+	case toolOutputMsg:
 		p.appendResult(msg.Index, msg.Output, msg.Err)
 
 		next := msg.Index + 1
@@ -180,6 +180,9 @@ func (p *ScriptPage) appendResult(index int, output string, err error) {
 	action := p.Script.Actions[index]
 	p.outputBuf += descStyle.Render("# "+action.Description) + "\n"
 	cmdLine := strings.Join(action.Arguments, " ")
+	if action.Tool != "bash" {
+		cmdLine = fmt.Sprintf("%s %q", action.Tool, action.Arguments)
+	}
 	if action.Sudo {
 		cmdLine = "sudo " + cmdLine
 	}
@@ -212,8 +215,9 @@ func (p ScriptPage) runAction(index int) tea.Cmd {
 		session = p.sudo
 	}
 	return func() tea.Msg {
-		output, err := tools.RunBash(action.Arguments, session)
-		return bashOutputMsg{
+		output, err := tools.Run(action.Tool, action.Arguments, session)
+
+		return toolOutputMsg{
 			Index:  index,
 			Output: output,
 			Err:    err,
@@ -309,14 +313,16 @@ func newPasswordInput() textinput.Model {
 
 func NewScript(target string, fromDisk bool, width, height int) (ScriptPage, error) {
 	var script engine.Script
+	var err error
+
 	if fromDisk {
-		s, err := engine.LoadScriptFromDisk(target)
-		if err != nil {
-			return ScriptPage{}, err
-		}
-		script = s
+		script, err = engine.LoadScriptFromDisk(target)
 	} else {
-		script = engine.LoadScript(target)
+		script, err = engine.LoadScript(target)
+	}
+
+	if err != nil {
+		return ScriptPage{}, err
 	}
 
 	vp := viewport.New(viewport.WithWidth(width), viewport.WithHeight(height))

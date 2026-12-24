@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +46,114 @@ func TestDiscoverScripts(t *testing.T) {
 	t.Logf("found %d toml files", len(paths))
 	for _, p := range paths {
 		t.Logf("  %s", p)
+	}
+}
+
+func TestParseScriptValidActions(t *testing.T) {
+	raw := []byte(`
+title = "Test script"
+description = "Test valid actions"
+
+[[action]]
+description = "Print hello"
+tool = "bash"
+arguments = ["echo", "hello"]
+
+[[action]]
+description = "Print goodbye"
+tool = "bash"
+arguments = ["echo", "goodbye"]
+`)
+
+	script, err := parseScript(raw, "test.toml")
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(script.Actions) != 2 {
+		t.Errorf("expected 2 actions, got %d", len(script.Actions))
+	}
+}
+
+func TestParseScriptRejectsUnknownTool(t *testing.T) {
+	raw := []byte(`
+title = "Invalid script"
+description = "Test unknown tool validation"
+
+[[action]]
+description = "Valid first action"
+tool = "bash"
+arguments = ["echo", "hello"]
+
+[[action]]
+description = "Invalid second action"
+tool = "nonexistent"
+arguments = ["hello"]
+`)
+
+	_, err := parseScript(raw, "invalid.toml")
+
+	if err == nil {
+		t.Fatal("expected an unknown tool error")
+	}
+
+	if !strings.Contains(err.Error(), "unknown tool") {
+		t.Errorf("unexpected error: %v", err)
+	}
+
+	if !strings.Contains(err.Error(), "action 2") {
+		t.Errorf("error should identify the invalid action: %v", err)
+	}
+}
+
+func TestParseScriptRejectsMissingArguments(t *testing.T) {
+	raw := []byte(`
+title = "Invalid script"
+description = "Test argument validation"
+
+[[action]]
+description = "Missing command"
+tool = "bash"
+arguments = []
+`)
+
+	_, err := parseScript(raw, "invalid.toml")
+
+	if err == nil {
+		t.Fatal("expected an argument validation error")
+	}
+}
+
+func TestParseScriptDoesNotExecuteActions(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "executed.txt")
+
+	raw := []byte(`
+title = "Validation test"
+description = "Ensure parsing does not execute actions"
+
+[[action]]
+description = "Create marker file"
+tool = "bash"
+arguments = ["touch -- \"$MOZKIT_TEST_MARKER\""]
+
+[[action]]
+description = "Invalid action"
+tool = "nonexistent"
+arguments = ["hello"]
+`)
+
+	t.Setenv("MOZKIT_TEST_MARKER", marker)
+
+	_, err := parseScript(raw, "validation.toml")
+
+	if err == nil {
+		t.Fatal("expected script validation to fail")
+	}
+
+	_, err = os.Stat(marker)
+
+	if !os.IsNotExist(err) {
+		t.Fatalf("expected marker file not to exist, got: %v", err)
 	}
 }
