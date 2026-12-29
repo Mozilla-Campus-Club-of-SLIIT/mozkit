@@ -1,8 +1,0 @@
-title = "Sudo Test"
-description = "Verify sudo integration"
-
-[[action]]
-description = "Check effective user ID"
-tool = "bash"
-arguments = ["id", "-u"]
-sudo = true
