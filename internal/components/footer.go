@@ -39,8 +39,8 @@ func footerBindings(screen Screen) [][2]string {
 		return [][2]string{
 			{"↑/k", "up"},
 			{"↓/j", "down"},
-			{"esc", "stop & back"},
-			{"ctrl+c", "stop & exit"},
+			{"esc", "stop after current"},
+			{"ctrl+c", "force quit"},
 		}
 	default:
 		return [][2]string{

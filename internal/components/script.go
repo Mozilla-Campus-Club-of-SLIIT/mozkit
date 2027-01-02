@@ -79,7 +79,9 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 					return p.returnToPreview(), nil
 				}
 				p.stopping = true
-				p.cancel()
+				p.Model.SetContent(p.outputBuf + "\n" + errStyle.Render(
+					"Stopping after the current action... (ctrl+c to force quit)",
+				))
 				return p, nil
 			}
 			if p.Executed {
@@ -101,6 +103,10 @@ func (p ScriptPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 
 	case bashOutputMsg:
 		if p.stopping {
+			if p.cancel != nil {
+				p.cancel()
+				p.cancel = nil
+			}
 			return p.returnToPreview(), nil
 		}
 		if p.cancel != nil {
@@ -329,7 +335,7 @@ func (p ScriptPage) View() string {
 		content = "running..."
 	} else {
 		content = lipgloss.NewStyle().Foreground(assets.ColorForeground).Bold(true).Render(
-			"Hey! This script is going to run the following actions. Do you want to continue?\nCompleted actions cannot be undone. You can stop the current action with ESC.",
+			"Hey! This script is going to run the following actions. Do you want to continue?\nCompleted actions cannot be undone. When running, press ESC to stop after the current action finishes.",
 		)
 
 		content += "\n\n"
