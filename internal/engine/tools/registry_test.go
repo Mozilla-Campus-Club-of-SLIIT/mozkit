@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,7 @@ func TestValidate(t *testing.T) {
 
 func TestRunBashThroughRegistry(t *testing.T) {
 	output, err := Run(
+		t.Context(),
 		"bash", []string{"echo", "Hello Mozkit!"}, nil,
 	)
 
@@ -103,6 +105,7 @@ func TestRunBashThroughRegistry(t *testing.T) {
 
 func TestRunUnknownTool(t *testing.T) {
 	_, err := Run(
+		t.Context(),
 		"nonexistent", []string{"echo", "hello"}, nil,
 	)
 
@@ -123,7 +126,7 @@ func TestRunCustomTool(t *testing.T) {
 		MaxArgs:     1,
 		SupportSudo: false,
 
-		Run: func(args []string, _ *SudoSession) (string, error) {
+		Run: func(_ context.Context, args []string, _ *SudoSession) (string, error) {
 			called = true
 			return args[0], nil
 		},
@@ -134,6 +137,7 @@ func TestRunCustomTool(t *testing.T) {
 	})
 
 	output, err := Run(
+		t.Context(),
 		"test-tool", []string{"Hello from another tool"}, nil,
 	)
 
@@ -156,7 +160,7 @@ func TestToolRestrictions(t *testing.T) {
 		MaxArgs:     1,
 		SupportSudo: false,
 
-		Run: func(args []string, _ *SudoSession) (string, error) {
+		Run: func(_ context.Context, args []string, _ *SudoSession) (string, error) {
 			t.Error("invalid action should not execute")
 			return "", nil
 		},
@@ -165,6 +169,7 @@ func TestToolRestrictions(t *testing.T) {
 	t.Cleanup(func() { delete(registry, "restricted-tool") })
 
 	_, err := Run(
+		t.Context(),
 		"restricted-tool", []string{"one", "two"}, nil,
 	)
 
@@ -195,7 +200,7 @@ func TestRunExpandsPathArguments(t *testing.T) {
 		MaxArgs:     2,
 		SupportSudo: false,
 
-		Run: func(args []string, _ *SudoSession) (string, error) {
+		Run: func(_ context.Context, args []string, _ *SudoSession) (string, error) {
 			expectedPath := filepath.Join(home, "notes.txt")
 
 			if args[0] != expectedPath {
@@ -216,7 +221,7 @@ func TestRunExpandsPathArguments(t *testing.T) {
 
 	args := []string{"~/notes.txt", "~/hello"}
 
-	_, err := Run("path-test-tool", args, nil)
+	_, err := Run(t.Context(), "path-test-tool", args, nil)
 
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +239,7 @@ func TestValidateDoesNotExecuteTool(t *testing.T) {
 		MinArgs: 1,
 		MaxArgs: 1,
 
-		Run: func(args []string, _ *SudoSession) (string, error) {
+		Run: func(_ context.Context, args []string, _ *SudoSession) (string, error) {
 			called = true
 			return "", nil
 		},
@@ -284,7 +289,7 @@ func TestValidateEmptyPath(t *testing.T) {
 		MinArgs: 1,
 		MaxArgs: 1,
 
-		Run: func(_ []string, _ *SudoSession) (string, error) {
+		Run: func(_ context.Context, _ []string, _ *SudoSession) (string, error) {
 			t.Error("invalid tool must not execute")
 			return "", nil
 		},
@@ -294,7 +299,7 @@ func TestValidateEmptyPath(t *testing.T) {
 		delete(registry, "empty-path-test")
 	})
 
-	_, err := Run("empty-path-test", []string{""}, nil)
+	_, err := Run(t.Context(), "empty-path-test", []string{""}, nil)
 
 	if err == nil {
 		t.Fatal("expected empty path validation error")
@@ -312,7 +317,7 @@ func TestRunPropagatesExecutionError(t *testing.T) {
 		MinArgs: 0,
 		MaxArgs: 0,
 
-		Run: func(_ []string, _ *SudoSession) (string, error) {
+		Run: func(_ context.Context, _ []string, _ *SudoSession) (string, error) {
 			return "partial output", expectedErr
 		},
 	}
@@ -321,7 +326,7 @@ func TestRunPropagatesExecutionError(t *testing.T) {
 		delete(registry, "execution-error-test")
 	})
 
-	output, err := Run("execution-error-test", nil, nil)
+	output, err := Run(t.Context(), "execution-error-test", nil, nil)
 
 	if !errors.Is(err, expectedErr) {
 		t.Errorf("expected %v, got %v", expectedErr, err)
@@ -329,5 +334,15 @@ func TestRunPropagatesExecutionError(t *testing.T) {
 
 	if output != "partial output" {
 		t.Errorf("unexpected output: %q", output)
+	}
+}
+
+func TestRunBashCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := Run(ctx, "bash", []string{"echo", "hello"}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() error = %v, want context.Canceled", err)
 	}
 }

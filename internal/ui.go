@@ -63,6 +63,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch msg.String() {
 		case "ctrl+c":
+			if page, ok := m.content.(components.ScriptPage); ok {
+				page.StopExecution()
+			}
 			return m, tea.Quit
 		case "+":
 			if page, ok := m.content.(components.ListPage); ok {
@@ -112,7 +115,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.content = m.goHome()
 			} else if page, ok := m.content.(components.ScriptPage); ok {
-				if page.Prompting() {
+				if page.Prompting() || page.Running || page.Executed {
 					break
 				}
 				if len(m.stack) > 0 {
@@ -131,12 +134,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) View() tea.View {
 	content := sizeCheck(m.width, m.height, func() string {
 
+		screen := m.currentScreen()
 		var location []string
 		for _, item := range m.stack {
 			location = append(location, item.TitleStr)
 		}
+		if screen == components.ScreenExecuting {
+			location = append(location, "exec")
+		}
 		header := components.Header(m.width, location...)
-		footer := components.Footer()
+		footer := components.Footer(screen)
 
 		var banner string
 		if m.err != nil {
@@ -191,6 +198,20 @@ func (m *Model) View() tea.View {
 	view := tea.NewView(content)
 	view.AltScreen = true
 	return view
+}
+
+func (m *Model) currentScreen() components.Screen {
+	switch page := m.content.(type) {
+	case components.FinderPage:
+		return components.ScreenFinder
+	case components.ScriptPage:
+		if page.Running || page.Executed {
+			return components.ScreenExecuting
+		}
+		return components.ScreenPreview
+	default:
+		return components.ScreenScripts
+	}
 }
 
 func sizeCheck(width, height int, content func() string) string {

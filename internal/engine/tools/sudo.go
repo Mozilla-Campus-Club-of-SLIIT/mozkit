@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -85,7 +86,7 @@ func (s *SudoSession) Authenticate(password string) error {
 	return nil
 }
 
-func (s *SudoSession) Command(name string, args ...string) (*exec.Cmd, error) {
+func (s *SudoSession) CommandContext(ctx context.Context, name string, args ...string) (*exec.Cmd, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.detect(); err != nil {
@@ -94,14 +95,14 @@ func (s *SudoSession) Command(name string, args ...string) (*exec.Cmd, error) {
 
 	switch s.mode {
 	case sudoNotNeeded:
-		return exec.Command(name, args...), nil
+		return exec.CommandContext(ctx, name, args...), nil
 	case sudoNoPassword:
-		return exec.Command("sudo", append([]string{"-n", "--", name}, args...)...), nil
+		return exec.CommandContext(ctx, "sudo", append([]string{"-n", "--", name}, args...)...), nil
 	default:
 		if s.password == nil {
 			return nil, errors.New("administrator password was not provided")
 		}
-		cmd := exec.Command("sudo", append([]string{"-k", "-S", "-p", "", "--", name}, args...)...)
+		cmd := exec.CommandContext(ctx, "sudo", append([]string{"-k", "-S", "-p", "", "--", name}, args...)...)
 		cmd.Stdin = bytes.NewReader(append([]byte(nil), s.password...))
 		return cmd, nil
 	}

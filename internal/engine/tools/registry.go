@@ -1,6 +1,9 @@
 package tools
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 type Argument struct {
 	Name   string
@@ -16,7 +19,7 @@ type Tool struct {
 
 	Validate func(args []string) error
 
-	Run func(args []string, sudo *SudoSession) (string, error)
+	Run func(ctx context.Context, args []string, sudo *SudoSession) (string, error)
 }
 
 var registry = map[string]Tool{
@@ -94,11 +97,11 @@ func Validate(name string, args []string, sudo bool) error {
 	return err
 }
 
-func Run(name string, args []string, sudo *SudoSession) (string, error) {
+func Run(ctx context.Context, name string, args []string, sudo *SudoSession) (string, error) {
 	tool, prepared, err := prepare(name, args, sudo != nil)
 	if err != nil {
 		return "", err
 	}
 
-	return tool.Run(prepared, sudo)
+	return tool.Run(ctx, prepared, sudo)
 }

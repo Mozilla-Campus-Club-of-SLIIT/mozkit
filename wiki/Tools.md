@@ -196,12 +196,14 @@ arguments = ["~/.config/mozkit/greeting.txt", "Hello {{name}}, your editor is {{
 ```go
 package tools
 
+import "context"
+
 var exampleTool = Tool{
 	Arguments:   []Argument{{Name: "message"}},
 	MinArgs:     1,
 	MaxArgs:     1, // -1 means unlimited
 	SupportSudo: false,
-	Run: func(args []string, _ *SudoSession) (string, error) {
+	Run: func(_ context.Context, args []string, _ *SudoSession) (string, error) {
 		return args[0], nil
 	},
 }
