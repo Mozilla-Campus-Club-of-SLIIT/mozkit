@@ -1,22 +1,23 @@
 package tools
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 )
 
-func RunBash(args []string, sudo *SudoSession) (string, error) {
+func RunBash(ctx context.Context, args []string, sudo *SudoSession) (string, error) {
 	script := strings.Join(args, " ")
 
 	var cmd *exec.Cmd
 	if sudo != nil {
-		c, err := sudo.Command("bash", "-c", script)
+		c, err := sudo.CommandContext(ctx, "bash", "-c", script)
 		if err != nil {
 			return "", err
 		}
 		cmd = c
 	} else {
-		cmd = exec.Command("bash", "-c", script)
+		cmd = exec.CommandContext(ctx, "bash", "-c", script)
 	}
 
 	output, err := cmd.CombinedOutput()
