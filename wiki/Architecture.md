@@ -82,9 +82,19 @@ type Model struct {
 
 ## Tool dispatch
 
-Each tool lives in `internal/engine/tools/` and declares the arguments it expects. The action's `tool` field selects it; `bash` handles the fallback case. The same declaration powers validation and the overview.
+Each action names a tool from the registry in `internal/engine/tools/registry.go`. A tool declares its arguments, argument limits, sudo support, optional validation and run function.
 
-`sudo = true` marks an action as privileged. The sudo session checks the environment once and reuses the password for the rest of the run, so the user types it at most once.
+```
+parseScript() → tools.Validate() for every action     (when a script is opened)
+runAction()   → tools.Run() → prepare() → tool's Run  (during execution)
+```
+
+- Embedded and custom scripts share `parseScript()`, so an invalid action rejects the whole script before anything runs.
+- `prepare()` checks the tool name, argument count and sudo support, expands `~` in arguments marked `IsPath` (on a copy), then runs the tool's own validation.
+- Unknown tools are rejected, never passed to `bash`. `bash` handles its own shell expansion.
+- `sudo = true` actions share one `SudoSession`; the script page handles the password prompt.
+
+To add a tool, see [Tools](Tools.md#adding-a-new-tool).
 
 ## Rendering pipeline
 

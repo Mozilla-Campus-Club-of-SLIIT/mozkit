@@ -35,7 +35,7 @@ func TestEscStopsAfterCurrentAction(t *testing.T) {
 		t.Fatalf("stopping status = %q, want a message that the current action will finish first", got)
 	}
 
-	updated, _ = stopping.Update(bashOutputMsg{})
+	updated, _ = stopping.Update(toolOutputMsg{})
 	preview, ok := updated.(ScriptPage)
 	if !ok {
 		t.Fatalf("Update() returned %T, want ScriptPage", updated)

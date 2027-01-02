@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/internal/engine/tools"
 	"github.com/Mozilla-Campus-Club-of-SLIIT/mozkit/scripts"
 )
 
@@ -99,15 +100,13 @@ func ScriptList() []Item {
 	return items
 }
 
-func LoadScript(path string) Script {
-	content, err := scripts.Scripts.ReadFile(path)
-	readError(path, err)
+func LoadScript(path string) (Script, error) {
+	raw, err := scripts.Scripts.ReadFile(path)
+	if err != nil {
+		return Script{}, fmt.Errorf("cannot read embedded script %q: %w", path, err)
+	}
 
-	var script Script
-	_, err = toml.Decode(string(content), &script)
-	tomlDecodeError(path, err)
-
-	return script
+	return parseScript(raw, path)
 }
 
 func parseScript(raw []byte, location string) (Script, error) {
@@ -126,6 +125,26 @@ func parseScript(raw []byte, location string) (Script, error) {
 				"Missing title, description, or actions.\nFound -> title: '%s', description: '%s', actions: %d",
 			location, script.Title, script.Description, len(script.Actions),
 		)
+	}
+
+	// Validate every action before returning the script.
+	for i, action := range script.Actions {
+		if strings.TrimSpace(action.Description) == "" {
+			return Script{}, fmt.Errorf(
+				"hold your penguins! Mozkit found a mystery step in '%s'.\n"+
+					"Moxy, we can't just run things and hope for the best!\n"+
+					"Missing description for action number %d", location, i+1,
+			)
+		}
+
+		err := tools.Validate(action.Tool, action.Arguments, action.Sudo)
+
+		if err != nil {
+			return Script{}, fmt.Errorf(
+				"whoa there! Mozkit got stuck on action %d (%s) in '%s'.\n"+
+					"Moxy, that's a spoon, and we asked for a screwdriver!\n"+
+					"Error: %w", i+1, action.Description, location, err)
+		}
 	}
 
 	return script, nil

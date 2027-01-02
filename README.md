@@ -97,8 +97,8 @@ description = "What this script sets up."
 
 [[action]]
 description = "Install a package"
-tool = "install"
-arguments = ["code"]
+tool = "bash"
+arguments = ["apt-get", "install", "-y", "code"]
 sudo = true
 ```
 
